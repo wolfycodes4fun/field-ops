@@ -1,8 +1,8 @@
 """minor changes
 
-Revision ID: 6cf5ea74d850
+Revision ID: de0d19a58dd5
 Revises: 
-Create Date: 2026-11-26 19:58:26.485235
+Create Date: 2026-11-29 23:18:51.682218
 
 """
 from alembic import op
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision = '6cf5ea74d850'
+revision = 'de0d19a58dd5'
 down_revision = None
 branch_labels = None
 depends_on = None
@@ -40,8 +40,12 @@ def upgrade():
     sa.Column('team', sa.String(length=64), nullable=True),
     sa.Column('phone', sa.String(length=32), nullable=True),
     sa.Column('employee_number', sa.String(length=128), nullable=False),
+    sa.Column('default_shift', sa.String(length=32), nullable=False),
+    sa.Column('working_days', sa.ARRAY(sa.Integer()), server_default='{1,2,3,4,5}', nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.CheckConstraint("default_shift IN ('DAY', 'EVENING', 'NIGHT')", name='check_default_shift_time'),
+    sa.CheckConstraint('working_days <@ ARRAY[1,2,3,4,5,6,7] AND cardinality(working_days) > 0', name='check_validity_of_working_days'),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], ),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('employee_number')
