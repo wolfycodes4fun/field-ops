@@ -12,7 +12,9 @@ from models import User, StaffProfile
 from extensions import db, migrate
 from utils import (
     hash_and_check_password_constraints, 
-    validate_user_payload,
+    validate_user_data_payload,
+    validate_profile_data_payload,
+    validate_availability_data_payload,
     database_error_response,
     return_user_details,
     grant_token,
@@ -71,24 +73,23 @@ def create_sudo_users():
             "message": password_err
         }), 400
     
-    verified_data, error = validate_user_payload(data, mode="create")
+    verified_user_data, error = validate_user_data_payload(data)
     if error:
         return jsonify({
             "code": "invalid_object",
             "message": str(error)
         }), 400
-    
-    user_data = {key:value for key, value in verified_data.items() if key != "profile"}
-    profile_data = verified_data.get("profile")
-    
+
+    verified_profile_data, error = validate_profile_data_payload(data.get("profile"))
+
     try:
         # Unpacks user_data to a User object
-        user = User(**user_data)
+        user = User(**verified_user_data)
         db.session.add(user)
         db.session.flush()
     
         # Unpacks profile_data to a StaffProfiles object
-        profile = StaffProfile(user_id=user.id, **profile_data)
+        profile = StaffProfile(user_id=user.id, **verified_profile_data)
         db.session.add(profile)
     
         db.session.commit()
@@ -112,23 +113,28 @@ def create_user():
             "message": password_err
         }), 400
 
-    verified_data, error = validate_user_payload(data, mode="create")
+    verified_user_data, error = validate_user_data_payload(data)
     if error:
         return jsonify({
             "code": "invalid_object",
             "message": str(error)
         }), 400
 
-    user_data = {key:value for key, value in verified_data.items() if key != "profile"}
-    profile_data = verified_data.get("profile")
-    # Unpacks user_data to a User object
-    user = User(**user_data)
+    verified_profile_data, error = validate_profile_data_payload(data.get("profile"))
+    if error:
+        return jsonify({
+            "code": "invalid_request",
+            "message": str(error)
+        }), 400
+    
     try:
+        # Unpacks user_data to a User object
+        user = User(**verified_user_data)
         db.session.add(user)
         db.session.flush()
 
         # Unpacks profile_data to a StaffProfiles object
-        profile = StaffProfile(user_id=user.id, **profile_data)
+        profile = StaffProfile(user_id=user.id, **verified_profile_data)
         db.session.add(profile)
 
         db.session.commit()
@@ -150,10 +156,10 @@ def user_login():
     email = data.get("email")
     password = data.get("password")
 
-    if ((not isinstance(email, str) or not email) or (not isinstance(password, str) or not password)):
+    if (not isinstance(email, str) or not email or not isinstance(password, str) or not password):
         return jsonify({
             "code": "invalid_request",
-            "message": "Both 'email' and 'password' fields are mandatory!"
+            "message": "Both 'email' and 'password' fields are mandatory to login!"
         }), 400
 
     try:
@@ -195,21 +201,17 @@ def whoami():
     user_id = jwt_token.get("sub")
 
     try:
+        profile = db.select(StaffProfile).where(StaffProfile.user_id == user_id)
         user = db.session.get(User, user_id)
-        if user is not None and user.is_active:
-            return jsonify({
-                "id": user.id,
-                "email": user.email,
-                "display_name": user.display_name,
-                "role": user.role
-            }), 200
-        else: 
+        if user is None:
             return jsonify({
                 "code": "unauthorized_request",
-                "message": "User is unavailable"
+                "message": "The user is unavailable!" 
             }), 401
     except SQLAlchemyError as e:
         return database_error_response(e)
+
+    return jsonify(return_user_details(user, profile, "viewUser")), 200
 
 @app.route("/api/v1/workforce/users", methods=["GET"])
 @require_roles("administrator", "manager")
@@ -290,33 +292,29 @@ def search_and_filter_users():
     except SQLAlchemyError as e:
         return database_error_response(e)
 
-@app.route("/api/v1/workforce/users/<uuid:user_id>", methods=["GET"])
+@app.route("/api/v1/users/<uuid:user_id>", methods=["GET"])
 @require_roles("administrator", "manager")
 def view_user(user_id):
     try:
+        profile = db.session.execute(db.select(StaffProfile).where(StaffProfile.user_id == user_id)).scalar_one_or_none()
         user = db.session.get(User, user_id)
+
         if user is None:
             return jsonify({
                 "code": "user_unavailable",
-                "message": "The requested user is not available"
+                "message": "The requested user was not found!"
             }), 404
-        
-        profile = db.session.execute(db.select(StaffProfile).where(StaffProfile.user_id == user_id)).scalar_one_or_none()
-        if profile is None:
-            return jsonify({
-                "code": "profile_unavailable",
-                "message": "The requested profile is not available"
-            }), 404
+
     except SQLAlchemyError as e:
         return database_error_response(e)
 
     return jsonify(return_user_details(user, profile)), 201
 
-@app.route("/api/v1/workforce/users/<uuid:user_id>", methods=["PATCH"])
+@app.route("/api/v1/users/<uuid:user_id>", methods=["PATCH"])
 @require_roles("administrator")
 def update_user_details(user_id):
     data = request.get_json()
-    verified_data, error = validate_user_payload(data, mode="update_user")
+    verified_user_data, error = validate_user_data_payload(data, is_update=True)
 
     if error:
         return jsonify({
@@ -325,21 +323,21 @@ def update_user_details(user_id):
         }), 400
 
     try:
+        profile = db.session.execute(db.select(StaffProfile).where(StaffProfile.user_id == user_id)).scalar_one_or_none()
         user = db.session.get(User, user_id)
         if user is None:
             return jsonify({
                 "code": "user_unavailable",
-                "message": "The requested user is not available"
+                "message": "The requested user was not found!"
             }), 404
-        
-        for property, value in verified_data.items():
+
+        for property, value in verified_user_data.items():
             setattr(user, property, value)
 
         db.session.add(user)
         db.session.commit()
         db.session.refresh(user)
 
-        profile = db.session.execute(db.select(StaffProfile).where(StaffProfile.user_id == user_id)).scalar_one_or_none()
         if profile is None:
             return jsonify({
                 "code": "invalid_profile",
@@ -348,12 +346,13 @@ def update_user_details(user_id):
     except SQLAlchemyError as e:
         return database_error_response(e)
 
-    return jsonify(return_user_details(user, profile)), 201
+    return jsonify(return_user_details(user, profile, "updateUser")), 201
 
-@app.route("/api/v1/workforce/users/<uuid:user_id>/profile", methods=["PATCH"])
+@app.route("/api/v1/users/<uuid:user_id>/profile", methods=["PATCH"])
+@require_roles("administrator", "manager")
 def update_user_profile(user_id):
     data = request.get_json()
-    verified_data, error = validate_user_payload(data, mode="update_profile")
+    verified_profile_data, error = validate_profile_data_payload(data, is_update=True)
 
     if error:
         return jsonify({
@@ -363,31 +362,44 @@ def update_user_profile(user_id):
 
     try:
         query = db.select(StaffProfile).where(StaffProfile.user_id == user_id)
+        user = db.session.get(User, user_id)
         profile = db.session.execute(query).scalar_one_or_none()
 
         if profile is None:
             return jsonify({
                 "code": "invalid_profile",
-                "message": "The profile requested was not found"
+                "message": "The requested profile was not found!"
             }), 404
 
-        for property, value in verified_data.items():
+        for property, value in verified_profile_data.items():
             setattr(profile, property, value)
 
         db.session.add(profile)
         db.session.commit()
         db.session.refresh(profile)
 
-        user = db.session.get(User, user_id)
-        if user is None:
-            return jsonify({
-                "code": "user_unavailable",
-                "message": "The requested user is not available"
-            }), 404
     except SQLAlchemyError as e:
         return database_error_response(e)
 
-    return jsonify(return_user_details(user, profile)), 201
+    return jsonify(return_user_details(user, profile, "updateProfile")), 201
+
+@app.route("/api/v1/workforce/staff/<uuid:user_id>/availability", methods=["PATCH"])
+def update_profile_availability(user_id):
+    data = request.get_json()
+    verified_availability_data, error = validate_availability_data_payload(data)
+
+    if error:
+        return jsonify({
+            "code": "invalid_request",
+            "message": error
+        })
+    try:
+        query = db.select(StaffProfile).where(StaffProfile.user_id == user_id)
+        user = db.session.execute(query).scalar_one_or_none()
+
+
+    except SQLAlchemyError as e:
+        return database_error_response(e)
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)

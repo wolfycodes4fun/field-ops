@@ -6,6 +6,7 @@ from sqlalchemy import (
     String,
     Integer,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     func,
@@ -48,7 +49,7 @@ class StaffProfile(db.Model):
     )
 
     id = db.Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = db.Column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    user_id = db.Column(Uuid(as_uuid=True), ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
     full_name = db.Column(String(length=256), nullable=False)
     job_title = db.Column(String(length=64), nullable=False)
     team = db.Column(String(length=64))
@@ -59,8 +60,8 @@ class StaffProfile(db.Model):
     created_at = db.Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = db.Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
-class AvailabilityWindow():
-    __tablename__ = "availability_windows"
+class UnavailabilityWindow():
+    __tablename__ = "unavailability_windows"
     __table_args__ = (
         CheckConstraint(
             "type IN ('LEAVE', 'SICK', 'TRAINING', 'OTHER')",
@@ -69,9 +70,9 @@ class AvailabilityWindow():
     )
 
     id = db.Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    staff_id = db.Column(Uuid(as_uuid=True), ForeignKey("profiles.id"), nullable=False)
-    start_date = db.Column(DateTime(timezone=True), nullable=False)
-    end_date = db.Column(DateTime(timezone=True), nullable=False)
+    staff_id = db.Column(Uuid(as_uuid=True), ForeignKey('profiles.id', ondelete='CASCADE'), nullable=False)
+    start_date = db.Column(Date(), nullable=False)
+    end_date = db.Column(Date(), nullable=False)
     type = db.Column(String(length=32), nullable=False)
     note = db.Column(Text(length=256))
     created_by = db.Column(Uuid(as_uuid=True), nullable=False)

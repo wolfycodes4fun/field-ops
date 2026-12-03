@@ -2,7 +2,7 @@ from flask import jsonify, request
 from flask_bcrypt import bcrypt
 from functools import wraps
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError, OperationalError
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 
 import jwt
 import os
@@ -30,52 +30,94 @@ def hash_and_check_password_constraints(password):
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(password.encode('utf-8'), salt).decode('utf-8'), None
 
-def validate_user_payload(data: dict, mode):
-    REQUIRED_USER_FIELDS = {"email", "display_name", "role", "password_hash", "profile"}
-    EDITABLE_USER_FIELDS = {"email", "display_name", "role", "is_active"}
-    REQUIRED_PROFILE_FIELDS = {"full_name", "job_title", "employee_number"}
-    PROFILE_FIELDS = {"full_name", "job_title", "team", "phone", "employee_number"}
+def availability_of_required_fields(data: dict, required_fields: set):
+    if not isinstance(data, dict):
+        return False, "The payload must be of type JSON ;)"
+
+    missing_fields = required_fields - set(data.keys())
+    if missing_fields:
+        return False, f"Please pass the following required attributes ({', '.join(missing_fields)})"
+
+    return True, None
+
+def validate_user_data_payload(data: dict, is_update: bool = False):
+    FieldsRequiredForUser = {"email", "display_name", "role", "password_hash", "profile"}
+    EditableFieldsForUser = {"email", "display_name", "role", "is_active"}
+    verified_user_data = {}
+
+    valid, error = availability_of_required_fields(data, FieldsRequiredForUser)
+    if not valid and not is_update:
+        return None, error
+    if is_update:
+        if data.get("password_hash"):
+            return None, "Passwords CANNOT be updated through this endpoint!!!"   
+        elif not any(property in EditableFieldsForUser for property in data.keys()):
+            return None, f"To update a user, please pass at least one of the following attributes ({', '.join(EditableFieldsForUser)})"
+
+    for property, value in data.items():
+        if property not in (FieldsRequiredForUser | EditableFieldsForUser):
+            return None, f"Attribute {property} is rejected :("
+        elif property == "profile":
+            continue
+        elif property == "is_active" and not isinstance(value, bool):
+            return None, f"Attribute {property} not correct data type(Bool) :("
+        elif property != "is_active" and not isinstance(value, str):
+            return None, f"Attribute {property} not correct data type(String) :("
+
+        verified_user_data[property] = value
+
+    return verified_user_data, None
+
+def validate_profile_data_payload(data, is_update: bool = False):
+    FieldsRequiredForProfile = {"full_name", "job_title", "employee_number"}
+    EditableFieldsForProfile = {"full_name", "job_title", "team", "phone", "employee_number"}
+    verified_profile_data = {}
+
+    valid, error = availability_of_required_fields(data, FieldsRequiredForProfile)
+    if not valid and not is_update:
+        return None, error
+    if is_update and not any(property in EditableFieldsForProfile for property in data.keys()):
+        return None, f"To update a user profile, please pass at least one of the following attributes ({', '.join(EditableFieldsForProfile)})"
+
+    for property, value in data.items():
+        if property not in (FieldsRequiredForProfile | EditableFieldsForProfile) or not isinstance(value, str):
+            return None, f"Attribute {property} is rejected/not correct data type(String) :("
+
+        verified_profile_data[property] = value
+
+    return verified_profile_data, None
+
+def validate_availability_data_payload(data, mode):
+    FieldsRequiredForAvailability = {"default_shift", "working_days", "start_date", "end_date", "type", "created_by"}
+    EditableFieldsForAvailability = {"default_shift", "working_days","staff_id", "start_date", "end_date", "type", "note"}
+    verified_availability_data = {}
 
     if not isinstance(data, dict):
-        return None, "The payload must be a JSON object :("
+        return None, "The payload must be of type JSON ;)"
 
     match mode:
         case "create":
-            missing_user_fields = REQUIRED_USER_FIELDS - set(data.keys())
-            if missing_user_fields:
-                return None, f"To create a user, please pass the fields ({", ".join(missing_user_fields)})"
-            missing_profile_fields = REQUIRED_PROFILE_FIELDS - set(data.get("profile").keys())
-            if missing_profile_fields:
-                return None, f"To create a user, please pass the fields ({", ".join(missing_profile_fields)}) under 'profile' attribute"
-
-        case "update_user":
-            has_overlap = any(property in EDITABLE_USER_FIELDS for property in data)
+            missing_fields = FieldsRequiredForAvailability - set(data.keys())
+            if missing_fields:
+                return None, f"To add shift details for a user, please pass the attributes ({', '.join(missing_fields)})"
+        case "update":
+            has_overlap = any(property in EditableFieldsForAvailability for property in data.keys())
             if not has_overlap:
-                return None, f"To update a user, please pass at least one attribute to update from ({", ".join(EDITABLE_USER_FIELDS)})"
+                return None, f"To update shift details for a user, please pass at least one of the following attributes ({', '.join(EditableFieldsForAvailability)})"
 
-        case "update_profile":
-            if not isinstance(data.get("profile"), dict) or not data.get("profile"):
-                return None, f"To update a user profile, please pass the attributes in JSON format :("
-            has_overlap = any(property in PROFILE_FIELDS for property in data.get("profile"))
-            if not has_overlap:
-                return None, f"To update a user profile, please pass at least one attribute from ({", ".join(PROFILE_FIELDS)})"
-
-    verified_data = {}
     for property, value in data.items():
-        if property == "is_active" and not isinstance(value, bool):
-            return None, f"Attribute {property} not correct data type(Bool) :("
-        elif property == "profile":
-            for profile_property, profile_value in value.items():
-                if not isinstance(profile_value, str) or profile_property not in PROFILE_FIELDS:
-                    return None, f"Attribute under 'profile', {profile_property} is rejected/not correct data type(String) :("
-        elif (
-            property not in (REQUIRED_USER_FIELDS | EDITABLE_USER_FIELDS) or
-            not isinstance(value, str)
-        ):
+        if property == "working_days" and (not isinstance(value, list) or not all(isinstance(day, int) or day < 1 or day > 7 for day in value)):
+            return None, f"Attribute {property} must be a list of integers with values between 1 and 7, representing the days of the week (Mon-Sun)"
+        elif property in {"start_date", "end_date"} and not isinstance(value, date):
+            return None, f"Attribute {property} must be a properly format date (YYYY-MM-DD)!"
+        elif not isinstance(value, str):
+            return None, f"Attribute {property} must be a String!"
+        if property not in (FieldsRequiredForAvailability | EditableFieldsForAvailability) or not isinstance(value, str):
             return None, f"Attribute {property} is rejected/not correct data type(String) :("
-        verified_data[property] = value
 
-    return verified_data, None
+        verified_availability_data[property] = value
+
+    return verified_availability_data, None
 
 def database_error_response(e: SQLAlchemyError):
     db.session.rollback()
@@ -97,15 +139,27 @@ def database_error_response(e: SQLAlchemyError):
         "message": str(e)
     }), 500
 
-def return_user_details(user: User, profile: StaffProfile):
+def return_user_details(user: User, profile: StaffProfile, mode):
     return {
-        "staff_id": profile.id,
-        "full_name": profile.full_name,
-        "job_title": profile.job_title,
-        "team": profile.team,
-        "phone": profile.team,
-        "employee_number": profile.employee_number,
-        "is_active": user.is_active
+        "user_id": user.id,
+        **({
+            "email": user.email,
+        } if mode in {"updateUser", "viewUser"} else {}),
+        "role": user.role,
+        "is_active": user.is_active,
+        "updated_at": user.updated_at if mode == "updateUser" else profile.updated_at,
+        "account": {
+            "staff_id": profile.id,
+            "full_name": profile.full_name,
+            "job_title": profile.job_title,
+            "team": profile.team,  
+            **({
+                "phone": profile.phone,
+                "employee_number": profile.employee_number,
+                "default_shift": profile.default_shift,
+                "working_days": profile.working_days
+            } if mode in {"updateProfile", "viewUser"} else {})
+        }
     }
 
 def grant_token(user: User, current_app):
