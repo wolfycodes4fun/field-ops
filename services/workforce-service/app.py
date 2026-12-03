@@ -16,6 +16,8 @@ from utils import (
     validate_profile_data_payload,
     validate_availability_data_payload,
     database_error_response,
+    compile_full_user_and_profile,
+    compile_summary_user_and_profile,
     return_user_details,
     grant_token,
     verify_jwt_token,
@@ -59,7 +61,7 @@ def health():
         "database status": db_status
     }), 200
 
-@app.route("/api/v1/workforce/sudousers", methods=["POST"])
+@app.route("/api/v1/sudousers", methods=["POST"])
 def create_sudo_users():
     # A temp API route to add the initial admin & manager user/s
     data = request.get_json()
@@ -96,10 +98,10 @@ def create_sudo_users():
     except SQLAlchemyError as e:
         return database_error_response(e)
     
-    return jsonify(return_user_details(user, profile)), 201
+    return jsonify(compile_full_user_and_profile(user, profile, "viewFullUser")), 201
     
 
-@app.route("/api/v1/workforce/users", methods=["POST"])
+@app.route("/api/v1/users", methods=["POST"])
 @require_roles("administrator")
 def create_user():
     data = request.get_json()
@@ -141,9 +143,9 @@ def create_user():
     except SQLAlchemyError as e:
         return database_error_response(e)
 
-    return jsonify(return_user_details(user, profile)), 201
+    return jsonify(compile_full_user_and_profile(user, profile, "viewFullUser")), 201
 
-@app.route("/api/v1/workforce/login", methods=["POST"])
+@app.route("/api/v1/users/login", methods=["POST"])
 def user_login():
     data = request.get_json()
 
@@ -181,7 +183,7 @@ def user_login():
         "expires_in": 900
     }), 200
 
-@app.route("/api/v1/workforce/me", methods=["GET"])
+@app.route("/api/v1/users/me", methods=["GET"])
 def whoami():
     auth_header = request.headers.get("Authorization", "")
     scheme, _, jwt_token = auth_header.partition(" ")
@@ -211,7 +213,7 @@ def whoami():
     except SQLAlchemyError as e:
         return database_error_response(e)
 
-    return jsonify(return_user_details(user, profile, "viewUser")), 200
+    return jsonify(compile_full_user_and_profile(user, profile)), 200
 
 @app.route("/api/v1/workforce/users", methods=["GET"])
 @require_roles("administrator", "manager")
@@ -232,7 +234,7 @@ def search_and_filter_users():
         }), 400
 
     try:
-        stmt = db.select(User)
+        stmt = db.select(User, StaffProfile).outerjoin(StaffProfile, StaffProfile.user_id == User.id)
 
         role = (request.args.get("role") or "")
         if role:
@@ -276,12 +278,12 @@ def search_and_filter_users():
             stmt = stmt.where(User.is_active == (active.lower() == "true"))
 
         stmt = stmt.order_by(User.id.asc()).limit(limit).offset(offset)
-        users = db.session.execute(stmt).scalars()
+        rows = db.session.execute(stmt).all()
 
         return jsonify({
             "users": [
-                {"id": user.id, "name": user.display_name, "email": user.email, "role": user.role, "created_at": user.created_at}
-                for user in users
+                compile_summary_user_and_profile(user, profile)
+                for user, profile in rows
             ],
             "pagination": {
                 "limit": limit,
@@ -308,7 +310,7 @@ def view_user(user_id):
     except SQLAlchemyError as e:
         return database_error_response(e)
 
-    return jsonify(return_user_details(user, profile)), 201
+    return jsonify(compile_full_user_and_profile(user, profile)), 201
 
 @app.route("/api/v1/users/<uuid:user_id>", methods=["PATCH"])
 @require_roles("administrator")
@@ -346,7 +348,7 @@ def update_user_details(user_id):
     except SQLAlchemyError as e:
         return database_error_response(e)
 
-    return jsonify(return_user_details(user, profile, "updateUser")), 201
+    return jsonify(compile_full_user_and_profile(user, profile)), 201
 
 @app.route("/api/v1/users/<uuid:user_id>/profile", methods=["PATCH"])
 @require_roles("administrator", "manager")
@@ -381,7 +383,7 @@ def update_user_profile(user_id):
     except SQLAlchemyError as e:
         return database_error_response(e)
 
-    return jsonify(return_user_details(user, profile, "updateProfile")), 201
+    return jsonify(compile_full_user_and_profile(user, profile)), 201
 
 @app.route("/api/v1/workforce/staff/<uuid:user_id>/availability", methods=["PATCH"])
 def update_profile_availability(user_id):
@@ -396,7 +398,6 @@ def update_profile_availability(user_id):
     try:
         query = db.select(StaffProfile).where(StaffProfile.user_id == user_id)
         user = db.session.execute(query).scalar_one_or_none()
-
 
     except SQLAlchemyError as e:
         return database_error_response(e)

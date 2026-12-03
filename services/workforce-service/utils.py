@@ -139,26 +139,38 @@ def database_error_response(e: SQLAlchemyError):
         "message": str(e)
     }), 500
 
-def return_user_details(user: User, profile: StaffProfile, mode):
+def compile_full_user_and_profile(user: User, profile: StaffProfile, mode):
     return {
         "user_id": user.id,
-        **({
-            "email": user.email,
-        } if mode in {"updateUser", "viewUser"} else {}),
+        "email": user.email,
         "role": user.role,
         "is_active": user.is_active,
-        "updated_at": user.updated_at if mode == "updateUser" else profile.updated_at,
+        "updated_at": user.updated_at,
         "account": {
             "staff_id": profile.id,
             "full_name": profile.full_name,
             "job_title": profile.job_title,
-            "team": profile.team,  
-            **({
-                "phone": profile.phone,
-                "employee_number": profile.employee_number,
-                "default_shift": profile.default_shift,
-                "working_days": profile.working_days
-            } if mode in {"updateProfile", "viewUser"} else {})
+            "team": profile.team,
+            "phone": profile.phone,
+            "employee_number": profile.employee_number,
+            "default_shift": profile.default_shift,
+            "working_days": profile.working_days,
+            "created_at": profile.created_at,
+            "updated_at": profile.updated_at
+        }
+    }
+
+def compile_summary_user_and_profile(user: User, profile: StaffProfile):
+    return {
+        "user_id": user.id,
+        "email": user.email,
+        "role": user.role,
+        "is_active": user.is_active,
+        "account": {
+            "staff_id": profile.id,
+            "full_name": profile.full_name,
+            "job_title": profile.job_title,
+            "team": profile.team
         }
     }
 
